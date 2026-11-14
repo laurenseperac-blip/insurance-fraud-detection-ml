@@ -1,9 +1,16 @@
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
+
 import datetime
 from pathlib import Path
+
+from sklearn.model_selection import train_test_split, cross_validate, KFold
+from sklearn.compose import make_column_selector as selector, ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OrdinalEncoder, OneHotEncoder, StandardScaler
 from sklearn.naive_bayes import GaussianNB
-from sklearn.model_selection import train_test_split
 
 from sklearn.metrics import (
     accuracy_score,
@@ -12,7 +19,9 @@ from sklearn.metrics import (
     f1_score,
     roc_auc_score,
     confusion_matrix,
-    classification_report
+    classification_report,
+    ConfusionMatrixDisplay,
+    RocCurveDisplay
 )
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -24,101 +33,162 @@ DATASET_PATH = (
 RESULTS_DIR = PROJECT_DIR / "fraud_prediction_results"
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
+IMAGES_DIR = PROJECT_DIR / "fraud_prediction_results" / "fraud_prediction_images"
+IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+
 df = pd.read_csv(DATASET_PATH)
 
 print("Dataset shape:", df.shape)
 
+# shuffle data
+df = df.sample(frac=1, random_state=42)
+df = df.reset_index(drop=True)
+df.head()
+
 TARGET = "fraudulent"
 print("\nFraud distribution:")
 print(df[TARGET].value_counts(dropna=False))
+
 print("\nFraud distribution (%):")
 print((df[TARGET].value_counts(normalize=True) * 100).round(2))
 
-dropped_cols = [
-    "claim_id", "policy_id", "customer_id", "customer_name",
-    "claim_status", "gps_location_match", "repair_shop_verified", 
-    "identity_verified", "delayed_reporting", "claim_history_risk",
-    "suspicious_documents", "claim_submitted_at_night",
-    "inconsistent_statements", "fraud_risk_score" 
+
+# Convert the target to binary labels
+y = (
+    df[TARGET]
+    .astype(str)
+    .str.strip()
+    .str.lower()
+    .map({"yes": 1, "no": 0})
+)
+
+if y.isna().any():
+    raise ValueError(
+        "Unexpected values in the fraudulent column."
+        f"Found: {df[TARGET].unique()}"
+    )
+
+# Remove identifiers, dates, and potential leakage
+
+drop_cols = [
+    "claim_id",
+    "policy_id",
+    "customer_id",
+    "customer_name",
+    "claim_date",
+    "incident_date",
+    "policy_start_date",
+    "claim_status",
+    "approved_amount",
+    "payout_amount",
+    "fraud_risk_score",
+    TARGET
 ]
-df= df.drop(columns=dropped_cols)
 
-df['claim_date'] = pd.to_datetime(df['claim_date'])
-df['incident_date'] = pd.to_datetime(df['incident_date'])
-df['policy_start_date'] = pd.to_datetime(df['policy_start_date'])
+X = df.drop(columns=drop_cols, errors="ignore")
+print("\nDropped columns:")
+print(drop_cols)
+print("\nRemaining features:", X.shape[1])
+
+# Split into training and testing sets
+
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.20, random_state=42, stratify=y, shuffle=True)
+
+print("\nTraining data:", len(X_train))
+print("Testing data:", len(X_test))
+# Check that the same record does not appear in both sets
+print("Records in both sets:", len(set(X_train.index) & set(X_test.index)))
+
+# organize columns
+numerical_col_selector = selector(dtype_exclude=object)
+categorical_col_selector = selector(dtype_include=object)
+numerical_cols = numerical_col_selector(X_train)
+categorical_cols = categorical_col_selector(X_train)
+# select ordinal and nominal columns
+ordinal_cols = ['education_level', 'accident_severity', 'claim_history_risk']
+nominal_cols = list(set(categorical_cols) - set(ordinal_cols))
+print("\nNumerical features:", len(numerical_cols))
+print("Categorical features:", len(categorical_cols))
 
 
-df['claim_date_dow'] = df['claim_date'].dt.day_of_week
-df['claim_date_wom'] = (df['claim_date'].dt.days_in_month // 7)
+numerical_transformer = Pipeline(steps=[
+    ('imputer', SimpleImputer(strategy='constant')),
+    ('scalar', StandardScaler())
+])
+ordinal_transformer = Pipeline(steps=[
+    ('imputer', SimpleImputer(strategy='most_frequent')),
+    ('ordinal', OrdinalEncoder().set_output(transform="pandas"))
+])
+nominal_transformer = Pipeline(steps=[
+    ('imputer', SimpleImputer(strategy='most_frequent')),
+     ('nominal', OneHotEncoder(drop='if_binary', handle_unknown='ignore', sparse_output=False))
+])
 
-df['incident_date_dow'] = df['incident_date'].dt.day_of_week
-df['incident_date_wom'] = (df['incident_date'].dt.days_in_month // 7)
+preprocessor = ColumnTransformer(
+    transformers=[
+        ('numerical', numerical_transformer, numerical_cols),
+        ('ordinal', ordinal_transformer, ordinal_cols),
+        ('nominal', nominal_transformer, nominal_cols)
+        ])
 
-df['policy_start_date_dow'] = df['policy_start_date'].dt.day_of_week
-df['policy_start_date_wom'] = (df['policy_start_date'].dt.days_in_month // 7)
+bayes_model = GaussianNB()
 
-date_categories = ['claim_date', 'incident_date', 'policy_start_date']
-df= df.drop(columns=date_categories)
+bayes_pipeline = Pipeline(steps=[
+    ("preprocessor", preprocessor),
+    ("classifier", bayes_model)
+])
 
-# ordinal categories
-edu_mapper = {"High School":1, "Associate":2, "Bachelor":3, "Master": 4, "Doctorate": 5}
-df["education_level"] = df["education_level"].replace(edu_mapper)
-convert_edu = {"education_level":int}
-df = df.astype(convert_edu)
+k = 5
+kfold = KFold(n_splits=k, shuffle=True, random_state=42)
 
-deductible_mapper = {"Low ($250)": 1, "Standard ($500)": 2, "High ($1,000)": 3, "Premium ($2,500)": 4}
-df["deductible_plan"] = df["deductible_plan"].replace(deductible_mapper)
-con_deductible = {"deductible_plan":int}
-df = df.astype(con_deductible)
+scoring = { 
+    "accuracy" : "accuracy",
+    "precision": "precision",
+    "recall": "recall",
+    "f1": "f1",
+    "roc_auc": "roc_auc"
+}
 
-acc_sev_mapper = {"Minor": 1, "Moderate": 2, "Major": 3, "Total Loss": 4}
-df["accident_severity"] = df["accident_severity"].replace(acc_sev_mapper)
-con_acc = {"accident_severity": int}
-df = df.astype(con_acc)
+cv_results = cross_validate(bayes_pipeline, X_train, y_train, cv=kfold, scoring=scoring, return_train_score=True)
 
-unordered_categories = ['gender', 'marital_status', 'occupation', 'policy_type', 
-                        'payment_method', 'incident_type', 'incident_location', 'weather_condition',
-                        'vehicle_damage', 'vehicle_make', 'vehicle_model', 'ownership_type'
-                        ]
-df = pd.get_dummies(df, columns=unordered_categories, dtype='int')
+bayes_kfold_scores = pd.DataFrame({
+    "Fold": range(1, k +1),
+    "Train accuracy": cv_results["train_accuracy"],
+    "Val accuracy": cv_results["test_accuracy"],
+    "Train precision": cv_results["train_precision"],
+    "Val precision": cv_results["test_precision"],
+    "Train recall": cv_results["train_recall"],
+    "Val recall": cv_results["test_recall"],
+    "Train f1-score": cv_results["train_f1"],
+    "Val f1-score": cv_results["test_f1"],
+    "Train roc_auc": cv_results["train_roc_auc"],
+    "Val roc_auc": cv_results["test_roc_auc"]
+}).set_index("Fold")
+print(bayes_kfold_scores)
 
-yesno_categories = ['policy_active', 'police_report', 'hospital_visit', 'property_damage', 'multiple_claims_last_year',
-                     'total_loss', 'fraudulent']
-yesno_mapper = {"Yes": 1, "No": 0}
-df[yesno_categories] = df[yesno_categories].replace(yesno_mapper)
-convert_map = {'policy_active': int, 'police_report':int, 'hospital_visit':int,
-                'property_damage':int, 'multiple_claims_last_year':int,
-                'total_loss':int, 'fraudulent':int
-                }
-df = df.astype(convert_map)
+bayes_mean_std = pd.DataFrame({
+    "Mean": bayes_kfold_scores.mean(),
+    "Standard deviation": bayes_kfold_scores.std(ddof=0)
+})
+print(bayes_mean_std)
 
-df = df[[col for col in df.columns if col != 'fraudulent'] + ['fraudulent']]
 
-# Train and Test Naive Bayes Model
-X = df.iloc[:,0:-1]
-y = df.iloc[:,-1]
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.20, random_state=42, shuffle=True)
-naive_bayes_model = GaussianNB()
-naive_bayes_model.fit(X_train, y_train)
-y_pred = naive_bayes_model.predict(X_test)
-y_prob = naive_bayes_model.predict_proba(X_test)[:, 1]
+print("\nTraining Naive Bayes Classifier...")
+bayes_pipeline.fit(X_train, y_train)
+print("Training complete!")
+
+# Make predictions on unseen test records
+bayes_pred = bayes_pipeline.predict(X_test)
+
+# Probability that each claim is fraudulent
+bayes_prob = bayes_pipeline.predict_proba(X_test)[:, 1]
 
 # Model Evaluation
-accuracy = accuracy_score(y_test, y_pred)
-
-precision = precision_score(
-    y_test, y_pred, zero_division=0
-)
-
-recall = recall_score(
-    y_test, y_pred, zero_division=0
-)
-
-f1 = f1_score(
-    y_test, y_pred, zero_division=0
-)
-
-roc_auc = roc_auc_score(y_test, y_prob)
+accuracy = accuracy_score(y_test, bayes_pred)
+precision = precision_score(y_test, bayes_pred, zero_division=0)
+recall = recall_score(y_test, bayes_pred, zero_division=0)
+f1 = f1_score(y_test, bayes_pred, zero_division=0)
+roc_auc = roc_auc_score(y_test, bayes_prob)
 
 print("\n" + "=" * 45)
 print("Naive Bayes Classification Results")
@@ -133,19 +203,31 @@ print(f"ROC-AUC:   {roc_auc:.4f}")
 print("\nClassification Report:")
 print(classification_report(
     y_test,
-    y_pred,
+    bayes_pred,
     labels=[0, 1],
     target_names=["Legitimate", "Fraudulent"],
     zero_division=0
 ))
 
 print("Confusion Matrix:")
-print(confusion_matrix(y_test, y_pred, labels=[0, 1]))
+con_matrix = confusion_matrix(y_test, bayes_pred, labels=[0, 1])
+print(con_matrix)
+
+bayes_con_matrix_path = IMAGES_DIR / "bayes_con_matrix.png"
+display_matrix = ConfusionMatrixDisplay(confusion_matrix=con_matrix, display_labels=bayes_model.classes_)
+display_matrix.plot()
+display_matrix.plot().figure_.savefig(bayes_con_matrix_path)
+bayes_con_matrix_path = IMAGES_DIR / "bayes_con_matrix.png"
+
+bayes_Roc_path = IMAGES_DIR / "bayes_Roc.png"
+display_RocCurve = RocCurveDisplay.from_predictions(y_test, bayes_pred)
+display_RocCurve.plot()
+display_RocCurve.plot().figure_.savefig(bayes_Roc_path)
 
 
 # Save evaluation results
-results = pd.DataFrame([{
-    "Algorithm": "Naive Bayes",
+bayes_test_results = pd.DataFrame([{
+    "Algorithm": "Naive Bayes Classifier",
     "Accuracy": accuracy,
     "Precision": precision,
     "Recall": recall,
@@ -153,8 +235,11 @@ results = pd.DataFrame([{
     "ROC-AUC": roc_auc
 }])
 
+bayes_kfold_results_path = RESULTS_DIR / "naive_bayes_kfold_results.csv"
+bayes_kfold_scores.to_csv(bayes_kfold_results_path, index=False)
+bayes_mean_std_results_path = RESULTS_DIR / "naive_bayes_mean_std_results.csv"
+bayes_mean_std.to_csv(bayes_mean_std_results_path, index=False)
 results_path = RESULTS_DIR / "naive_bayes_results.csv"
-
-results.to_csv(results_path, index=False)
+bayes_test_results.to_csv(results_path, index=False)
 
 print(f"\nResults saved to: {results_path}")
