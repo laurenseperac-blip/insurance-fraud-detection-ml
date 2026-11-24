@@ -1,13 +1,14 @@
-
+import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
+
 from pathlib import Path
 
 from sklearn.model_selection import train_test_split
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.compose import make_column_selector as selector, ColumnTransformer
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OrdinalEncoder, OneHotEncoder, StandardScaler
 
 from sklearn.metrics import (
     accuracy_score,
@@ -16,27 +17,34 @@ from sklearn.metrics import (
     f1_score,
     roc_auc_score,
     confusion_matrix,
-    classification_report
+    classification_report,
+    ConfusionMatrixDisplay,
+    RocCurveDisplay,
 )
 
 
-# 1. Set up project paths
+# 1. Project paths and output directories
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 DATASET_PATH = (
-    PROJECT_DIR / "data" / "insurance_claim_fraud_dataset.csv"
+    PROJECT_DIR / "insurance_fraud_data" / "insurance_claim_fraud_dataset.csv"
 )
 
-RESULTS_DIR = PROJECT_DIR / "results"
+RESULTS_DIR = PROJECT_DIR / "fraud_prediction_results"
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
+IMAGES_DIR = RESULTS_DIR / "fraud_prediction_images"
+IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 
-# 2. Load and inspect the dataset
+
+# 2. Load, shuffle, and inspect the dataset
 
 df = pd.read_csv(DATASET_PATH)
 
 print("Dataset shape:", df.shape)
+
+df = df.sample(frac=1, random_state=42).reset_index(drop=True)
 
 TARGET = "fraudulent"
 
@@ -64,9 +72,9 @@ if y.isna().any():
     )
 
 
-# 4. Remove identifiers, dates, and potential leakage
+# 4. Remove identifiers, dates, and potential data leakage
 
-columns_to_drop = [
+drop_cols = [
     "claim_id",
     "policy_id",
     "customer_id",
@@ -78,14 +86,13 @@ columns_to_drop = [
     "approved_amount",
     "payout_amount",
     "fraud_risk_score",
-    TARGET
+    TARGET,
 ]
 
-X = df.drop(columns=columns_to_drop, errors="ignore")
+X = df.drop(columns=drop_cols, errors="ignore")
 
-print("\nExcluded columns:")
-print(columns_to_drop)
-
+print("\nDropped columns:")
+print(drop_cols)
 print("\nRemaining features:", X.shape[1])
 
 
@@ -96,121 +103,184 @@ X_train, X_test, y_train, y_test = train_test_split(
     y,
     test_size=0.20,
     random_state=42,
-    stratify=y
+    stratify=y,
+    shuffle=True,
 )
 
-print("\nTraining records:", len(X_train))
-print("Testing records:", len(X_test))
+print("\nTraining data:", len(X_train))
+print("Testing data:", len(X_test))
+print(
+    "Records in both sets:",
+    len(set(X_train.index) & set(X_test.index)),
+)
 
 
-# 6. Identify numerical and categorical features
+# 6. Identify numerical, ordinal, and nominal features
 
-numeric_features = X_train.select_dtypes(
-    include="number"
-).columns.tolist()
+numerical_col_selector = selector(dtype_exclude=object)
+categorical_col_selector = selector(dtype_include=object)
 
-categorical_features = X_train.select_dtypes(
-    exclude="number"
-).columns.tolist()
+numerical_cols = numerical_col_selector(X_train)
+categorical_cols = categorical_col_selector(X_train)
 
-print("\nNumerical features:", len(numeric_features))
-print("Categorical features:", len(categorical_features))
+ordinal_cols = [
+    "education_level",
+    "accident_severity",
+    "claim_history_risk",
+]
 
+missing_ordinal_cols = [col for col in ordinal_cols if col not in X_train.columns]
+if missing_ordinal_cols:
+    raise ValueError(
+        "Expected ordinal columns are missing from the dataset: "
+        f"{missing_ordinal_cols}"
+    )
 
-# 7. Create preprocessing pipelines
+nominal_cols = sorted(set(categorical_cols) - set(ordinal_cols))
 
-numeric_pipeline = Pipeline(steps=[
-    ("imputer", SimpleImputer(strategy="median")),
-    ("scaler", StandardScaler())
-])
-
-categorical_pipeline = Pipeline(steps=[
-    ("imputer", SimpleImputer(strategy="most_frequent")),
-    ("encoder", OneHotEncoder(handle_unknown="ignore"))
-])
-
-preprocessor = ColumnTransformer(transformers=[
-    ("numeric", numeric_pipeline, numeric_features),
-    ("categorical", categorical_pipeline, categorical_features)
-])
+print("\nNumerical features:", len(numerical_cols))
+print("Categorical features:", len(categorical_cols))
+print("Ordinal features:", len(ordinal_cols))
+print("Nominal features:", len(nominal_cols))
 
 
-# 8. Create and train Logistic Regression
+# 7. Build the shared preprocessing pipeline
 
-logistic_model = Pipeline(steps=[
-    ("preprocessor", preprocessor),
-    ("classifier", LogisticRegression(max_iter=1000))
-])
+numerical_transformer = Pipeline(
+    steps=[
+        ("imputer", SimpleImputer(strategy="constant")),
+        ("scaler", StandardScaler()),
+    ]
+)
+
+ordinal_transformer = Pipeline(
+    steps=[
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("ordinal", OrdinalEncoder()),
+    ]
+)
+
+nominal_transformer = Pipeline(
+    steps=[
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        (
+            "nominal",
+            OneHotEncoder(
+                drop="if_binary",
+                handle_unknown="ignore",
+                sparse_output=False,
+            ),
+        ),
+    ]
+)
+
+preprocessor = ColumnTransformer(
+    transformers=[
+        ("numerical", numerical_transformer, numerical_cols),
+        ("ordinal", ordinal_transformer, ordinal_cols),
+        ("nominal", nominal_transformer, nominal_cols),
+    ]
+)
+
+
+# 8. Define the model
+
+from sklearn.linear_model import LogisticRegression
+
+model = LogisticRegression(max_iter=1000)
+
+model_pipeline = Pipeline(
+    steps=[
+        ("preprocessor", preprocessor),
+        ("classifier", model),
+    ]
+)
+
+# 9. Train the model
 
 print("\nTraining Logistic Regression...")
-
-logistic_model.fit(X_train, y_train)
-
+model_pipeline.fit(X_train, y_train)
 print("Training complete!")
 
 
-# 9. Make predictions on unseen test records
+# 10. Make predictions on the unseen test set
 
-y_pred = logistic_model.predict(X_test)
+y_pred = model_pipeline.predict(X_test)
 
-# Probability that each claim is fraudulent
-y_prob = logistic_model.predict_proba(X_test)[:, 1]
+# Use model scores for ROC-AUC and the ROC curve.
+y_scores = model_pipeline.predict_proba(X_test)[:, 1]
 
 
-# 10. Evaluate the model
+# 11. Evaluate the model
 
 accuracy = accuracy_score(y_test, y_pred)
+precision = precision_score(y_test, y_pred, zero_division=0)
+recall = recall_score(y_test, y_pred, zero_division=0)
+f1 = f1_score(y_test, y_pred, zero_division=0)
+roc_auc = roc_auc_score(y_test, y_scores)
 
-precision = precision_score(
-    y_test, y_pred, zero_division=0
-)
-
-recall = recall_score(
-    y_test, y_pred, zero_division=0
-)
-
-f1 = f1_score(
-    y_test, y_pred, zero_division=0
-)
-
-roc_auc = roc_auc_score(y_test, y_prob)
-
-print("\n" + "=" * 45)
-print("LOGISTIC REGRESSION RESULTS")
+print("\\n" + "=" * 45)
+print("Logistic Regression Results")
 print("=" * 45)
-
 print(f"Accuracy:  {accuracy:.4f}")
 print(f"Precision: {precision:.4f}")
 print(f"Recall:    {recall:.4f}")
 print(f"F1-score:  {f1:.4f}")
 print(f"ROC-AUC:   {roc_auc:.4f}")
 
-print("\nClassification Report:")
-print(classification_report(
-    y_test,
-    y_pred,
-    labels=[0, 1],
-    target_names=["Legitimate", "Fraudulent"],
-    zero_division=0
-))
+print("\\nClassification Report:")
+print(
+    classification_report(
+        y_test,
+        y_pred,
+        labels=[0, 1],
+        target_names=["Legitimate", "Fraudulent"],
+        zero_division=0,
+    )
+)
 
-print("Confusion Matrix:")
-print(confusion_matrix(y_test, y_pred, labels=[0, 1]))
+print("\\nConfusion Matrix:")
+con_matrix = confusion_matrix(y_test, y_pred, labels=[0, 1])
+print(con_matrix)
 
 
-# 11. Save evaluation results
+# 12. Save evaluation plots
 
-results = pd.DataFrame([{
-    "Algorithm": "Logistic Regression",
-    "Accuracy": accuracy,
-    "Precision": precision,
-    "Recall": recall,
-    "F1-Score": f1,
-    "ROC-AUC": roc_auc
-}])
+matrix_path = IMAGES_DIR / "logistic_regression_con_matrix.png"
+matrix_display = ConfusionMatrixDisplay(
+    confusion_matrix=con_matrix,
+    display_labels=["Legitimate", "Fraudulent"],
+)
+matrix_display.plot()
+matrix_display.figure_.tight_layout()
+matrix_display.figure_.savefig(matrix_path, dpi=300, bbox_inches="tight")
+plt.close(matrix_display.figure_)
+
+roc_path = IMAGES_DIR / "logistic_regression_Roc.png"
+roc_display = RocCurveDisplay.from_predictions(y_test, y_scores)
+roc_display.figure_.tight_layout()
+roc_display.figure_.savefig(roc_path, dpi=300, bbox_inches="tight")
+plt.close(roc_display.figure_)
+
+
+# 13. Save test-set evaluation results
+
+test_results = pd.DataFrame(
+    [
+        {
+            "Algorithm": "Logistic Regression",
+            "Accuracy": accuracy,
+            "Precision": precision,
+            "Recall": recall,
+            "F1-Score": f1,
+            "ROC-AUC": roc_auc,
+        }
+    ]
+)
 
 results_path = RESULTS_DIR / "logistic_regression_results.csv"
+test_results.to_csv(results_path, index=False)
 
-results.to_csv(results_path, index=False)
-
-print(f"\nResults saved to: {results_path}")
+print(f"\\nResults saved to: {{results_path}}")
+print(f"Confusion matrix saved to: {{matrix_path}}")
+print(f"ROC curve saved to: {{roc_path}}")
