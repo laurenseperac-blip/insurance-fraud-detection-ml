@@ -220,7 +220,7 @@ display_matrix.plot().figure_.savefig(bayes_con_matrix_path)
 bayes_con_matrix_path = IMAGES_DIR / "bayes_con_matrix.png"
 
 bayes_Roc_path = IMAGES_DIR / "bayes_Roc.png"
-display_RocCurve = RocCurveDisplay.from_predictions(y_test, bayes_pred)
+display_RocCurve = RocCurveDisplay.from_predictions(y_test, bayes_prob)
 display_RocCurve.plot()
 display_RocCurve.plot().figure_.savefig(bayes_Roc_path)
 

@@ -211,7 +211,7 @@ display_matrix = ConfusionMatrixDisplay(confusion_matrix=con_matrix, display_lab
 display_matrix.plot().figure_.savefig(tree_con_matrix_path)
 
 tree_Roc_path = IMAGES_DIR / "tree_Roc.png"
-display_RocCurve = RocCurveDisplay.from_predictions(y_test, tree_pred)
+display_RocCurve = RocCurveDisplay.from_predictions(y_test, tree_prob)
 display_RocCurve.plot().figure_.savefig(tree_Roc_path)
 
 feature_names = tree_pipeline[:-1].get_feature_names_out()

@@ -210,7 +210,7 @@ display_matrix = ConfusionMatrixDisplay(confusion_matrix=con_matrix, display_lab
 display_matrix.plot().figure_.savefig(forest_con_matrix_path)
 
 forest_Roc_path = IMAGES_DIR / "forest_Roc.png"
-display_RocCurve = RocCurveDisplay.from_predictions(y_test, forest_pred)
+display_RocCurve = RocCurveDisplay.from_predictions(y_test, forest_prob)
 display_RocCurve.plot().figure_.savefig(forest_Roc_path)
 
 print(forest_pipeline.get_params)
