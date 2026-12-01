@@ -224,7 +224,7 @@ recall = recall_score(y_test, y_pred, zero_division=0)
 f1 = f1_score(y_test, y_pred, zero_division=0)
 roc_auc = roc_auc_score(y_test, y_scores)
 
-print("\\n" + "=" * 45)
+print("\n" + "=" * 45)
 print("Gradient Boosting Classifier Results")
 print("=" * 45)
 print(f"Accuracy:  {accuracy:.4f}")
@@ -233,7 +233,7 @@ print(f"Recall:    {recall:.4f}")
 print(f"F1-score:  {f1:.4f}")
 print(f"ROC-AUC:   {roc_auc:.4f}")
 
-print("\\nClassification Report:")
+print("\nClassification Report:")
 print(
     classification_report(
         y_test,
@@ -244,7 +244,7 @@ print(
     )
 )
 
-print("\\nConfusion Matrix:")
+print("\nConfusion Matrix:")
 con_matrix = confusion_matrix(y_test, y_pred, labels=[0, 1])
 print(con_matrix)
 
@@ -286,6 +286,6 @@ test_results = pd.DataFrame(
 results_path = RESULTS_DIR / "gradient_boosting_results.csv"
 test_results.to_csv(results_path, index=False)
 
-print(f"\\nResults saved to: {{results_path}}")
-print(f"Confusion matrix saved to: {{matrix_path}}")
-print(f"ROC curve saved to: {{roc_path}}")
+print(f"\nResults saved to: {results_path}")
+print(f"Confusion matrix saved to: {matrix_path}")
+print(f"ROC curve saved to: {roc_path}")
