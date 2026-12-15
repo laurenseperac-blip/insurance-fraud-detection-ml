@@ -214,7 +214,22 @@ tree_Roc_path = IMAGES_DIR / "tree_Roc.png"
 display_RocCurve = RocCurveDisplay.from_predictions(y_test, tree_prob)
 display_RocCurve.plot().figure_.savefig(tree_Roc_path)
 
+# impurity-based feature importances
 feature_names = tree_pipeline[:-1].get_feature_names_out()
+feature_importances = pd.Series(tree_pipeline[-1].feature_importances_, index=feature_names).sort_values(ascending=False)
+
+importance_path = RESULTS_DIR / "decision_tree_feature_importance.csv"
+feature_importances.head(10).to_csv(importance_path)
+
+importance_plot_path = IMAGES_DIR / "decision_tree_feature_importance.png"
+# impurity-based feature importances graph
+fig = plt.figure()
+ax = feature_importances.head(10).plot.barh()
+ax.set_title("10 Most Important Features: Decision Tree")
+ax.set_xlabel("Importance")
+ax.set_ylabel("Feature")
+ax.figure.tight_layout()
+plt.savefig(importance_plot_path)
 
 fig = plt.figure(figsize=(65,25))
 _ = plot_tree(best_tree_model, fontsize=5,

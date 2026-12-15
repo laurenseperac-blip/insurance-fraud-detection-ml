@@ -1,0 +1,11 @@
+,0
+nominal__suspicious_documents_Yes,0.22824518223965032
+nominal__identity_verified_Yes,0.11258584731174194
+nominal__gps_location_match_Yes,0.06815906400123282
+nominal__inconsistent_statements_Yes,0.05662976781408442
+nominal__claim_submitted_at_night_Yes,0.02609657122342693
+numerical__claim_amount,0.021556218297791873
+numerical__repair_cost,0.0205216774563727
+numerical__premium_amount,0.01773885755404447
+numerical__coverage_amount,0.017435404467943182
+numerical__mileage,0.017419527407352114

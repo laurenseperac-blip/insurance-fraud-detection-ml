@@ -1,0 +1,11 @@
+,0
+nominal__suspicious_documents_Yes,0.3003046133809843
+nominal__identity_verified_Yes,0.1692491257777383
+nominal__inconsistent_statements_Yes,0.1309410162274416
+nominal__gps_location_match_Yes,0.12685011630772552
+nominal__claim_submitted_at_night_Yes,0.06197754750575145
+nominal__delayed_reporting_Yes,0.040471750737099216
+nominal__repair_shop_verified_Yes,0.033230849472118296
+nominal__police_report_Yes,0.03095479625018855
+numerical__claim_amount,0.03009041549993218
+ordinal__claim_history_risk,0.027241458389353927

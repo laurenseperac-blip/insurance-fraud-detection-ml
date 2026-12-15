@@ -215,8 +215,23 @@ display_RocCurve.plot().figure_.savefig(forest_Roc_path)
 
 print(forest_pipeline.get_params)
 
+# impurity-based feature importances
 feature_names = forest_pipeline[:-1].get_feature_names_out()
+feature_importances = pd.Series(forest_pipeline[-1].feature_importances_, index=feature_names)
+feature_importances = feature_importances.sort_values(ascending=False)
 
+importance_path = RESULTS_DIR / "random_forest_feature_importance.csv"
+feature_importances.head(10).to_csv(importance_path)
+
+importance_plot_path = IMAGES_DIR / "random_forest_feature_importance.png"
+# impurity-based feature importances graph
+fig = plt.figure()
+ax = feature_importances.head(10).plot.barh()
+ax.set_title("10 Most Important Features: Random Forest")
+ax.set_xlabel("Importance")
+ax.set_ylabel("Feature")
+ax.figure.tight_layout()
+plt.savefig(importance_plot_path)
 
 # Save evaluation results
 forest_test_results = pd.DataFrame([{
