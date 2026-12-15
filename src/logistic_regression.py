@@ -203,6 +203,102 @@ model_pipeline.fit(X_train, y_train)
 print("Training complete!")
 
 
+# 9.1 Identify the most important features
+
+# Retrieve the trained Logistic Regression coefficients.
+classifier = model_pipeline.named_steps["classifier"]
+coefficients = classifier.coef_[0]
+
+# Get the fitted preprocessing pipeline.
+fitted_preprocessor = model_pipeline.named_steps["preprocessor"]
+
+# Get the transformed feature groups.
+feature_importance = {}
+
+# Numerical features: one coefficient per original feature.
+for i, col in enumerate(numerical_cols):
+    feature_importance[col] = abs(coefficients[i])
+
+# Ordinal features: one coefficient per original feature.
+ordinal_start = len(numerical_cols)
+
+for i, col in enumerate(ordinal_cols):
+    coefficient_index = ordinal_start + i
+    feature_importance[col] = abs(coefficients[coefficient_index])
+
+# Nominal features: combine the coefficients of their
+# one-hot encoded values into one overall importance score.
+nominal_start = ordinal_start + len(ordinal_cols)
+
+nominal_encoder = (
+    fitted_preprocessor
+    .named_transformers_["nominal"]
+    .named_steps["nominal"]
+)
+
+current_index = nominal_start
+
+for i, col in enumerate(nominal_cols):
+
+    # Determine how many encoded columns belong to this feature.
+    category_count = len(nominal_encoder.categories_[i])
+
+    if nominal_encoder.drop_idx_[i] is not None:
+        category_count -= 1
+
+    # Get the absolute coefficients for this feature's categories.
+    category_coefficients = abs(
+        coefficients[current_index:current_index + category_count]
+    )
+
+    # Sum the absolute coefficients to calculate overall importance.
+    feature_importance[col] = category_coefficients.sum()
+
+    current_index += category_count
+
+# Create a sorted DataFrame of feature importance.
+importance_df = pd.DataFrame(
+    list(feature_importance.items()),
+    columns=["Feature", "Importance"]
+)
+
+importance_df = importance_df.sort_values(
+    by="Importance",
+    ascending=False
+)
+
+print("\n" + "=" * 45)
+print("Logistic Regression Feature Importance")
+print("=" * 45)
+
+print(importance_df.to_string(index=False))
+
+# Save feature importance results.
+importance_path = RESULTS_DIR / "logistic_regression_feature_importance.csv"
+importance_df.to_csv(importance_path, index=False)
+
+print(f"\nFeature importance saved to: {importance_path}")
+
+# Plot the top 10 most important features.
+top_features = importance_df.head(10).sort_values(
+    by="Importance",
+    ascending=True
+)
+
+plt.figure(figsize=(10, 6))
+plt.barh(top_features["Feature"], top_features["Importance"])
+plt.xlabel("Importance (Sum of Absolute Coefficients)")
+plt.ylabel("Feature")
+plt.title("Top 10 Most Important Features - Logistic Regression")
+plt.tight_layout()
+
+importance_plot_path = IMAGES_DIR / "logistic_regression_feature_importance.png"
+plt.savefig(importance_plot_path, dpi=300, bbox_inches="tight")
+plt.close()
+
+print(f"Feature importance chart saved to: {importance_plot_path}")
+
+
 # 10. Make predictions on the unseen test set
 
 y_pred = model_pipeline.predict(X_test)
@@ -219,7 +315,7 @@ recall = recall_score(y_test, y_pred, zero_division=0)
 f1 = f1_score(y_test, y_pred, zero_division=0)
 roc_auc = roc_auc_score(y_test, y_scores)
 
-print("\\n" + "=" * 45)
+print("\n" + "=" * 45)
 print("Logistic Regression Results")
 print("=" * 45)
 print(f"Accuracy:  {accuracy:.4f}")
@@ -228,7 +324,7 @@ print(f"Recall:    {recall:.4f}")
 print(f"F1-score:  {f1:.4f}")
 print(f"ROC-AUC:   {roc_auc:.4f}")
 
-print("\\nClassification Report:")
+print("\nClassification Report:")
 print(
     classification_report(
         y_test,
@@ -239,7 +335,7 @@ print(
     )
 )
 
-print("\\nConfusion Matrix:")
+print("\nConfusion Matrix:")
 con_matrix = confusion_matrix(y_test, y_pred, labels=[0, 1])
 print(con_matrix)
 
@@ -281,6 +377,6 @@ test_results = pd.DataFrame(
 results_path = RESULTS_DIR / "logistic_regression_results.csv"
 test_results.to_csv(results_path, index=False)
 
-print(f"\\nResults saved to: {{results_path}}")
-print(f"Confusion matrix saved to: {{matrix_path}}")
-print(f"ROC curve saved to: {{roc_path}}")
+print(f"\nResults saved to: {results_path}")
+print(f"Confusion matrix saved to: {matrix_path}")
+print(f"ROC curve saved to: {roc_path}")
